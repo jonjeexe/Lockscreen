@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Custom Lockscreen</string>
+    <string name="app_desc">iOS-style lock screen for AOSP A13 SystemUI</string>
+    <string name="swipe_hint">Swipe up to unlock</string>
+</resources>
