@@ -14,7 +14,6 @@ public class MainHook implements IXposedHookLoadPackage {
 
     @Override
     public void handleLoadPackage(LoadPackageParam lp) {
-        XposedBridge.log("LockMod: loaded in " + lp.packageName);
         if (!SYSUI.equals(lp.packageName)) return;
 
         Class<?> mgr = XposedHelpers.findClassIfExists(SBKVM, lp.classLoader);
@@ -22,14 +21,21 @@ public class MainHook implements IXposedHookLoadPackage {
             XposedBridge.log("LockMod: " + SBKVM + " not found");
             return;
         }
-        XposedBridge.log("LockMod: class found, hooking");
 
-        hook(mgr, "show", new XC_MethodHook() {
+        // show() matched 0 methods on this ROM, so use reset()/wake as show triggers.
+        XC_MethodHook showTrigger = new XC_MethodHook() {
             @Override protected void afterHookedMethod(MethodHookParam p) {
-                XposedBridge.log("LockMod: show() fired");
-                LockOverlay.onKeyguardShow(p.thisObject);
+                if (isKeyguardShowing(p.thisObject)) {
+                    XposedBridge.log("LockMod: keyguard showing via " + p.method.getName());
+                    LockOverlay.onKeyguardShow(p.thisObject);
+                }
             }
-        });
+        };
+        hook(mgr, "show", showTrigger);
+        hook(mgr, "reset", showTrigger);
+        hook(mgr, "onStartedWakingUp", showTrigger);
+        hook(mgr, "onFinishedGoingToSleep", showTrigger);
+
         hook(mgr, "hide", new XC_MethodHook() {
             @Override protected void afterHookedMethod(MethodHookParam p) {
                 XposedBridge.log("LockMod: hide() fired");
@@ -38,16 +44,24 @@ public class MainHook implements IXposedHookLoadPackage {
         });
         hook(mgr, "hideBouncer", new XC_MethodHook() {
             @Override protected void afterHookedMethod(MethodHookParam p) {
-                XposedBridge.log("LockMod: hideBouncer() fired");
                 LockOverlay.onBouncerHidden(p.thisObject);
             }
         });
         hook(mgr, "onStartedGoingToSleep", new XC_MethodHook() {
             @Override protected void afterHookedMethod(MethodHookParam p) {
-                XposedBridge.log("LockMod: onStartedGoingToSleep() fired");
                 LockOverlay.onBouncerHidden(p.thisObject);
             }
         });
+    }
+
+    private static boolean isKeyguardShowing(Object mgr) {
+        try {
+            Object ksc = XposedHelpers.getObjectField(mgr, "mKeyguardStateController");
+            return (boolean) XposedHelpers.callMethod(ksc, "isShowing");
+        } catch (Throwable t) {
+            XposedBridge.log("LockMod: isShowing failed: " + t);
+            return false;
+        }
     }
 
     private static void hook(Class<?> c, String name, XC_MethodHook cb) {
