@@ -9,6 +9,9 @@ import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
+import android.graphics.PixelFormat;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.provider.MediaStore;
 import android.view.LayoutInflater;
@@ -16,6 +19,7 @@ import android.view.MotionEvent;
 import android.view.VelocityTracker;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 
@@ -59,36 +63,42 @@ final class LockOverlay {
 
     // ---- overlay -----------------------------------------------------------
 
-    private static ViewGroup shadeWindow() {
+    private static Context ctx() {
         try {
-            Object cs = XposedHelpers.getObjectField(manager, "mCentralSurfaces");
-            return (ViewGroup) XposedHelpers.callMethod(cs, "getNotificationShadeWindowView");
+            return (Context) XposedHelpers.getObjectField(manager, "mContext");
         } catch (Throwable t) {
-            XposedBridge.log("LockMod: shade window: " + t);
+            XposedBridge.log("LockMod: ctx: " + t);
             return null;
         }
     }
 
     private static void reveal() {
-        final ViewGroup window = shadeWindow();
-        if (window == null) return;
-        window.post(() -> {
+        final Context c = ctx();
+        if (c == null) return;
+        new Handler(Looper.getMainLooper()).post(() -> {
             try {
-                if (root == null || root.getParent() != window) {
+                WindowManager wm = (WindowManager) c.getSystemService(Context.WINDOW_SERVICE);
+                if (root == null || root.getParent() == null) {
                     detach();
-                    root = build(window.getContext());
-                    int top = statusBarHeight(window.getContext());
-                    FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                    root = build(c);
+                    WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT);
-                    lp.topMargin = top;
-                    window.addView(root, lp);
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            WindowManager.LayoutParams.TYPE_KEYGUARD_DIALOG,
+                            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                                    | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                                    | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                                    | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+                            PixelFormat.OPAQUE);
+                    lp.setTitle("LockMod");
+                    lp.layoutInDisplayCutoutMode =
+                            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+                    wm.addView(root, lp);
                 }
                 root.animate().cancel();
                 root.setTranslationY(0f);
                 root.setAlpha(1f);
                 root.setVisibility(View.VISIBLE);
-                root.bringToFront();
             } catch (Throwable t) {
                 XposedBridge.log("LockMod: reveal: " + t);
             }
@@ -96,10 +106,17 @@ final class LockOverlay {
     }
 
     private static void detach() {
-        if (root != null && root.getParent() instanceof ViewGroup) {
-            ((ViewGroup) root.getParent()).removeView(root);
-        }
+        final View r = root;
         root = null;
+        if (r == null) return;
+        try {
+            Context c = ctx();
+            if (c != null && r.getParent() != null) {
+                ((WindowManager) c.getSystemService(Context.WINDOW_SERVICE)).removeViewImmediate(r);
+            }
+        } catch (Throwable t) {
+            XposedBridge.log("LockMod: detach: " + t);
+        }
     }
 
     private static int statusBarHeight(Context c) {
@@ -159,7 +176,10 @@ final class LockOverlay {
                                 && (dy > h * 0.2f || vy < -1200f)) {
                             view.animate().translationY(-h * 0.25f).alpha(0f)
                                     .setDuration(160)
-                                    .withEndAction(LockOverlay::requestBouncer).start();
+                                    .withEndAction(() -> {
+                                        view.setVisibility(View.GONE);
+                                        requestBouncer();
+                                    }).start();
                         } else {
                             view.animate().translationY(0f).alpha(1f).setDuration(200).start();
                         }
